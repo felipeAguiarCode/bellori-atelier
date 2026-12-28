@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#140e09">
+<title>Bellori · Ateliê de alfaiataria</title>
+<style>/*STYLES*/</style>
+</head>
+<body>
+<canvas id="stage" aria-label="Ateliê Bellori em três dimensões"></canvas>
+<div id="hud">
+<header>
+<div class="identity"><div class="name">Bellori</div><div class="signature"><i></i> ALFAIATARIA <i></i></div></div>
+<div id="tools">
+<button id="mic" data-action="puppet" title="Modo marionete · J" aria-label="Modo marionete"><span>Segure para falar</span><kbd>Espaço</kbd></button>
+<button data-action="audio" title="Som ambiente · O" aria-label="Ativar som ambiente"></button>
+<button data-action="help" title="Comandos · ?" aria-label="Ver comandos"></button>
+<button data-action="hide" title="Ocultar interface · H" aria-label="Ocultar interface"></button>
+<button data-action="fullscreen" title="Tela cheia · F" aria-label="Tela cheia"></button>
+</div>
+</header>
+<div id="context" hidden><button data-action="interact"><kbd>E</kbd><span></span></button></div>
+<footer>
+<div id="shot"><button id="sequenceStatus" data-action="timeline" title="Sequência de câmeras · Shift + 7" hidden></button><div class="meta"><span id="index">01</span><i></i><span id="lens">35 MM</span></div>
+<div class="next"><button data-action="prev" aria-label="Câmera anterior" title="Câmera anterior"></button><button id="shotName" data-action="next">Salão principal</button><button data-action="next" aria-label="Próxima câmera" title="Próxima câmera · C"></button></div>
+</div>
+<nav>
+<button data-action="wardrobe" title="Abrir figurino · V"><span>Figurino</span><kbd>V</kbd></button>
+<button data-action="sit" title="Sentar ou levantar · E"><span>Sentar</span><kbd>E</kbd></button>
+<button data-action="emotes" title="Poses e gestos · X" aria-label="Poses e gestos"><span>Gestos</span><kbd>X</kbd></button>
+<button data-action="camera" title="Direção de câmera · M"><span>Câmera</span><kbd>M</kbd></button>
+</nav>
+<div id="capture"><button data-action="photo" aria-label="Fotografar" title="Salvar foto · P"></button>
+<button id="record" data-action="record" title="Gravar ou parar vídeo · R"><i></i><span>Gravar</span></button></div>
+</footer>
+<aside id="panel" hidden>
+<div class="panelTop"><div class="eyebrow">BELLORI <i></i> <b id="section"></b></div><button data-action="close" title="Fechar · Esc" aria-label="Fechar"></button></div>
+<h1></h1>
+<div id="content"></div>
+</aside>
+<div id="guide"><kbd>W A S D</kbd> Caminhar <span></span> Arraste para girar <span></span> Role para aproximar</div>
+</div>
+<div id="flash"></div>
+<div id="toast" role="status" hidden></div>
+<div id="veil"><div class="identity"><div class="name">Bellori</div><div class="signature"><i></i> ALFAIATARIA <i></i></div></div><p>Preparando o salão</p></div>
+<script>/*BUNDLE*/</script>
+</body>
+</html>
+<!--LICENSES-->

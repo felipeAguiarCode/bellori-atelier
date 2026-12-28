@@ -1,0 +1,25 @@
+{
+  "name": "bellori-atelier",
+  "version": "2.5.0",
+  "description": "Ateliê 3D de alfaiataria com direção de câmera e captura de voz",
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "tsc --noEmit",
+    "test": "npm run check && npm run build && node test.mjs && node test-timeline.mjs && node test-acting.mjs && node test-motion.mjs",
+    "test:voice": "node test-voice.mjs",
+    "test:sequence": "node test-sequence.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "type": "module",
+  "dependencies": {
+    "@fontsource/cormorant-garamond": "6.0.0",
+    "@fontsource/manrope": "6.0.0",
+    "@types/three": "0.180.0",
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.1",
+    "three": "0.180.0",
+    "typescript": "5.9.3"
+  },
+  "private": true
+}
