@@ -409,15 +409,37 @@ export function createHair() {
   geometry.setIndex(index)
   geometry.computeVertexNormals()
   const map = combMap(random)
-  const material = new T.MeshStandardMaterial({
+  // Combed fibres stretch the highlight across the strands.
+  const material = new T.MeshPhysicalMaterial({
     map,
     vertexColors: true,
     side: T.DoubleSide,
-    roughness: 0.575,
-    metalness: 0.16,
+    roughness: 0.56,
+    metalness: 0,
+    anisotropy: 0.6,
+    specularColor: new T.Color('#ffdfbd'),
     bumpMap: map,
     bumpScale: 0.00138,
   })
+  // Strands thinner than a pixel cannot resolve their highlight. Compress its
+  // peaks and widen the lobe with distance instead of letting single pixels flash.
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        float strandBlur=smoothstep(1.5,3.4,length(vViewPosition));
+        roughnessFactor=mix(roughnessFactor,.86,strandBlur);`,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `float strandPeak=max(totalSpecular.r,max(totalSpecular.g,totalSpecular.b));
+        vec3 strandLight=totalSpecular/(1.+strandPeak/mix(.5,.05,strandBlur));
+        outgoingLight=clamp(outgoingLight-totalSpecular+strandLight,vec3(0.),vec3(4.));
+        #include <opaque_fragment>`,
+      )
+  }
+  material.customProgramCacheKey = () => 'bellori-hair'
   const hair = new T.Mesh(geometry, material)
   hair.name = 'Penteado com risca lateral'
   hair.receiveShadow = true

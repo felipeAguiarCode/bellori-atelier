@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { applyRelief, relief, triplanar } from './pbr'
 import { fabric, grain, lampshade, lightField, nameplate, parquet, patternPlates } from './salonTextures'
 
 type Geo = T.BufferGeometry
@@ -31,30 +32,35 @@ export function createSalon(): T.Group {
   const diffuse = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.79 })
   const wood = new T.MeshStandardMaterial({
     map: grainMap,
-    bumpMap: grainMap,
-    bumpScale: 0.00108,
     vertexColors: true,
-    roughness: 0.47,
-    metalness: 0.03,
   })
-  const gold = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.225, metalness: 0.8 })
+  // French-polished timber. Open pores stay matte between the varnished ribs.
+  applyRelief(wood, relief(grainMap, { depth: 1.1, smooth: 0.33, rough: 0.62 }), 0.7)
+  const gold = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.23, metalness: 1 })
   const bronze = new T.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.38,
-    metalness: 0.57,
+    roughness: 0.4,
+    metalness: 1,
   })
+  triplanar(gold, 'metal', { scale: 7, bump: 0.1, polish: 0.3, cavity: 0.12 })
+  triplanar(bronze, 'metal', { scale: 5, bump: 0.18, polish: 0.5, cavity: 0.35 })
+  triplanar(diffuse, 'plaster', { scale: 1.6, bump: 0.35, polish: 0.2, cavity: 0.14 })
   const cloth = new T.MeshStandardMaterial({
     map: weave,
     vertexColors: true,
-    roughness: 0.93,
+    roughness: 0.92,
     side: T.DoubleSide,
   })
+  triplanar(cloth, 'wool', { scale: 9, bump: 0.45, polish: 0.12, cavity: 0.22 })
   const luminous = new T.MeshBasicMaterial({ vertexColors: true })
   const linen = new T.MeshBasicMaterial({
     vertexColors: true,
     map: lampshade(),
     side: T.DoubleSide,
   })
+  // Lamps are drawn within display range. The probe sees their real power.
+  luminous.userData.radiance = 7
+  linen.userData.radiance = 2.6
   const rays = new T.MeshBasicMaterial({
     vertexColors: true,
     map: lightField(),
@@ -65,21 +71,18 @@ export function createSalon(): T.Group {
   const floorMap = parquet(grainMap, rnd)
   const flooring = new T.MeshStandardMaterial({
     map: floorMap,
-    roughnessMap: floorMap,
-    roughness: 0.94,
-    bumpMap: floorMap,
-    bumpScale: 0.0028,
     vertexColors: true,
   })
+  applyRelief(flooring, relief(floorMap, { depth: 0.9, smooth: 0.3, rough: 0.64, size: 2048 }), 0.75)
   const letters = new T.MeshStandardMaterial({
     vertexColors: true,
     map: nameplate(),
     transparent: true,
     depthWrite: false,
     emissiveMap: null,
-    metalness: 0.32,
-    roughness: 0.35,
-    emissive: '#543310',
+    metalness: 1,
+    roughness: 0.33,
+    emissive: '#7a4d1e',
   })
   const drawings = new T.MeshStandardMaterial({
     vertexColors: true,
@@ -978,7 +981,7 @@ export function createSalon(): T.Group {
   function hat(x: number, y: number, color: string) {
     cyl(cloth, color, x, y + 0.016, 0.369, 0.206, 0.024, 'y', 0.212, 28)
     cyl(cloth, color, x, y + 0.104, 0.369, 0.133, 0.177, 'y', 0.111, 28)
-    cyl(bronze, INK, x, y + 0.053, 0.369, 0.139, 0.049, 'y', 0.13, 28)
+    cyl(cloth, INK, x, y + 0.053, 0.369, 0.139, 0.049, 'y', 0.13, 28)
     board(diffuse, '#2b1c19', x + 0.019, y + 0.055, 0.501, 0.094, 0.043, 0.016)
     board(wood, WALNUT, x + 0.019, y + 0.055, 0.516, 0.025, 0.043, 0.021)
   }
@@ -1139,6 +1142,8 @@ export function createSalon(): T.Group {
     const mesh = new T.Mesh(batch, material)
     mesh.receiveShadow = material instanceof T.MeshStandardMaterial
     mesh.castShadow = false
+    // Shade the walls last, only where the figure and furniture leave them visible.
+    if (!material.transparent) mesh.renderOrder = 1
     group.add(mesh)
     for (const g of parts) g.dispose()
   }

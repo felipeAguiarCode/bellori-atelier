@@ -1,6 +1,7 @@
 import { createHair } from './hair'
 import { outerFaces, alignLips, createSpeechRig } from './speech'
 import * as T from 'three'
+import { scatterSkin } from './pbr'
 import data from '../assets/head.json'
 import face from '../assets/face.jpg'
 
@@ -17,7 +18,9 @@ export function createHead() {
   image.anisotropy = 4
   const material = new T.MeshStandardMaterial({
     map: image,
-    roughness: 0.74,
+    roughness: 0.56,
+    bumpMap: image,
+    bumpScale: 0.00035,
     side: T.DoubleSide,
     color: 0xfff6ef,
     vertexColors: true,
@@ -25,7 +28,13 @@ export function createHead() {
   // The reference is front-facing. Give the lateral jaw a second projection
   // of nearby cheek detail to avoid stretching individual texels into stripes.
   // Keep this layer off the ears, lips, hair, and moving eyelids.
+  material.customProgramCacheKey = () => 'bellori-face'
   material.onBeforeCompile = (shader) => {
+    // Ear cartilage and the wings of the nose let the backlight through.
+    scatterSkin(
+      shader,
+      '.75*smoothstep(.066,.078,abs(vSkin.x))+.12*smoothstep(.074,.09,vSkin.z)*(1.-smoothstep(.004,.02,abs(vSkin.x)))',
+    )
     const varying = 'varying vec3 vSkin;\n'
     shader.vertexShader =
       varying +

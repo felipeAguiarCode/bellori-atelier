@@ -3,6 +3,7 @@ import type { Memories } from './memories'
 import { wardrobe, type Wardrobe } from './actor'
 import { shots, type createRig } from './camera'
 import { film } from './film'
+import type { Performer } from './mocap'
 import { gestures, poses, type createDirector } from './performance'
 import type { createPuppet } from './puppet'
 import { TALK, type Bindings } from './bindings'
@@ -582,6 +583,9 @@ export function cameraView(
       row(...['Tarde', 'Noite', 'Estúdio'].map((n, i) => button('mood-' + i, n, i === film.mood))) +
         '<div style="margin-top:14px">' +
         slider('exposure', 'Exposição', film.exposure, 0.45, 2.2, 0.01) +
+        slider('volume', 'Luz volumétrica', film.volume, 0, 3, 0.05) +
+        slider('bloom', 'Brilho das luzes (bloom)', film.bloom, 0, 3, 0.05) +
+        slider('grade', 'Cor de cinema', film.grade, 0, 1, 0.01) +
         slider('key', 'Potência da luz principal', film.key, 0, 11, 0.1) +
         slider('angle', 'Posição da luz', film.angle, -180, 180, 1, '°') +
         slider('elevation', 'Elevação da luz', film.elevation, 0, 80, 1, '°') +
@@ -748,7 +752,14 @@ function gestureKeys(keys: Bindings, pending: number, active: number, ids: numbe
     '</div>'
   )
 }
-export function emoteView(d: Director, seated: boolean, keys: Bindings, pending: number, filter = 0) {
+export function emoteView(
+  d: Director,
+  seated: boolean,
+  keys: Bindings,
+  pending: number,
+  filter: number,
+  performer: Performer,
+) {
   const group = repertoireGroups[filter] || repertoireGroups[0]
   const s = d.settings
   const shortcuts = s.slots
@@ -789,6 +800,12 @@ export function emoteView(d: Director, seated: boolean, keys: Bindings, pending:
           ? row(button('sit', 'Levantar'))
           : row(button('mark-3', 'Sentar na I'), button('mark-4', 'Sentar na II'))) +
         cue('onSit', 'Ao sentar', s.onSit, 'Sem gesto'),
+    ) +
+    field(
+      'Captura de movimento',
+      row(...performer.takes.map((t, i) => button('mocap-' + i, t.name, performer.active === i))) +
+        '<p>Atuações gravadas com atores reais. Funcionam em pé e cedem lugar à caminhada, à poltrona e aos gestos.</p>' +
+        '<button class="block" data-action="importTake">Importar arquivo BVH</button>',
     ) +
     field(
       'Gestos e teclas · ' + group.motions.length,

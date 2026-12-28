@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { applyRelief, relief, triplanar } from './pbr'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 
 const PI = Math.PI,
@@ -340,9 +341,10 @@ export function createProps(): T.Group {
   }
   const standard = (roughness = 0.52, metalness = 0, map: T.Texture | null = null) =>
     new T.MeshStandardMaterial({ map, vertexColors: true, roughness, metalness, side: T.DoubleSide })
-  const brass = standard(0.29, 0.69),
-    darkMetal = standard(0.26, 0.4),
-    linen = standard(0.88)
+  // Brass is a pure conductor. Horn and black japanned iron reflect as varnish.
+  const brass = triplanar(standard(0.26, 1), 'metal', { scale: 9, bump: 0.1, polish: 0.32, cavity: 0.14 }),
+    darkMetal = standard(0.24, 0),
+    linen = triplanar(standard(0.86), 'wool', { scale: 10, bump: 0.3, polish: 0.1, cavity: 0.14 })
   const GOLD = 0xd49a4e,
     OLD = 0x945b26,
     IVORY = 0xf1e8cf,
@@ -385,9 +387,10 @@ export function createProps(): T.Group {
     }
     weave(c, 13, rand)
   })
-  const wood = standard(0.36, 0.05, grain),
+  const wood = standard(1, 0, grain),
     walnut = 0x965935,
     espresso = 0x5a321f
+  applyRelief(wood, relief(grain, { depth: 0.8, smooth: 0.28, rough: 0.55 }), 0.7)
   const hide = texture(256, 256, (c) => {
     c.fillStyle = '#dfd7d0'
     c.fillRect(0, 0, 256, 256)
@@ -403,9 +406,13 @@ export function createProps(): T.Group {
     }
     weave(c, 29, rand)
   })
-  const leather = standard(0.38, 0.06, hide)
-  leather.bumpMap = hide
-  leather.bumpScale = 0.00047
+  // Buttoned upholstery has no useful UV near its folds.
+  const leather = triplanar(standard(0.4, 0, hide), 'leather', {
+    scale: 5.5,
+    bump: 0.42,
+    polish: 0.42,
+    cavity: 0.3,
+  })
   const hideTone = 0x803a24,
     edge = 0x52251a
   function chair() {
@@ -692,11 +699,11 @@ export function createProps(): T.Group {
   at(4.47, 0.014, 0.95, 0, () => lamp(true))
   at(-3.31, 0.82, -0.1, 0, () => lamp(false))
 
-  const crystal = standard(0.09, 0.32)
+  const crystal = standard(0.05)
   crystal.transparent = true
-  crystal.opacity = 0.093
+  crystal.opacity = 0.15
   crystal.depthWrite = false
-  const liquid = standard(0.18, 0.26)
+  const liquid = standard(0.08)
   function drinks() {
     contact(0, 0.016, 0, 1.13, 1.13)
     turn(
@@ -860,7 +867,7 @@ export function createProps(): T.Group {
   const fabric = (pattern: number) =>
     standard(
       0.84,
-      0.02,
+      0,
       texture(256, 256, (c) => {
         c.fillStyle = '#dbdad6'
         c.fillRect(0, 0, 256, 256)
@@ -880,7 +887,9 @@ export function createProps(): T.Group {
         weave(c, 28, rand)
       }),
     )
-  const fabrics = [fabric(0), fabric(1), fabric(2)]
+  const fabrics = [fabric(0), fabric(1), fabric(2)].map((m) =>
+    triplanar(m, 'wool', { scale: 11, bump: 0.4, polish: 0.14, cavity: 0.2 }),
+  )
   function mannequin(style: number) {
     const suit = fabrics[[1, 0, 2, 2][style]],
       tone = [0x37414d, 0xf4e8d1, 0x7a746b, 0xa16d43][style]

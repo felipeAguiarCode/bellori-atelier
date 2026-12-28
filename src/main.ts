@@ -25,6 +25,8 @@ import {
 import { createDirector, gestures, poses } from './performance'
 import { createBindings, TALK } from './bindings'
 import { createPuppet } from './puppet'
+import { createPerformer, type StoredTake } from './mocap'
+import takes from '../assets/mocap.json'
 
 const V = T.Vector3
 const canvas = $<HTMLCanvasElement>('#stage'),
@@ -77,6 +79,7 @@ async function start() {
     root = actor.root
   let gaze = 0,
     tilt = 0
+  root.userData.performer = true
   scene.add(root)
   root.position.copy(initialPosition)
   root.rotation.y = -0.085
@@ -90,6 +93,7 @@ async function start() {
     saved = readSaved()
 
   const director = createDirector()
+  const performer = createPerformer(takes as StoredTake[])
   type Change = { isTie: boolean; target: Wardrobe; elapsed: number; length: number; switched: boolean }
   let trick: Change | null = null,
     queuedLook: { next: Wardrobe; isTie: boolean } | null = null
@@ -120,6 +124,28 @@ async function start() {
     if (panelName === 'puppet') refresh()
   }
   updateMicrophone()
+  function importTake() {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = '.bvh'
+    input.onchange = async () => {
+      const file = input.files?.[0]
+      if (!file) return
+      try {
+        if (file.size > 60e6) throw new Error('O arquivo BVH passa de 60 MB.')
+        const name = file.name.replace(/\.bvh$/i, '').replace(/[<>&"']/g, ' ').slice(0, 32)
+        const id = performer.add(await file.text(), name)
+        director.stop()
+        performer.play(id)
+        notice('Captura “' + name + '” aplicada ao personagem.')
+      } catch (e) {
+        const known = e instanceof Error && /BVH/.test(e.message) && /^[OA]/.test(e.message)
+        notice(known ? (e as Error).message : 'Não foi possível ler este arquivo BVH.')
+      }
+      refresh()
+    }
+    input.click()
+  }
   function cameraPreview() {
     // Render without the editor's off-axis lens. Never draw an extra frame to a recording.
     const view = cam.view && { ...cam.view }
@@ -225,7 +251,7 @@ async function start() {
     if (panelName === 'puppet')
       content.innerHTML = puppetView(puppet, capture.active, director, bindings, pending)
     if (panelName === 'emotes') {
-      content.innerHTML = emoteView(director, nav.seat >= 0, bindings, pending, repertoire)
+      content.innerHTML = emoteView(director, nav.seat >= 0, bindings, pending, repertoire, performer)
       highlight = ''
     }
     content.scrollTop = scroll
@@ -409,6 +435,7 @@ async function start() {
         film.key = 3.4
         film.elevation = 27
         film.exposure = 1.06
+        film.volume = film.bloom = film.grade = 1
         fittingCue = !interview
         if (interview && nav.sitting && nav.seat === 1) {
           route('')
@@ -458,7 +485,20 @@ async function start() {
         director.pose(+val)
         refresh()
         break
+      case 'mocap':
+        if (performer.active === +val) performer.stop()
+        else {
+          director.stop()
+          performer.play(+val)
+          if (nav.sitting) notice('A captura começa quando o personagem estiver de pé.')
+        }
+        refresh()
+        break
+      case 'importTake':
+        importTake()
+        break
       case 'gesture':
+        performer.stop()
         director.play(+val)
         break
       case 'repeat':
@@ -466,10 +506,15 @@ async function start() {
         refresh()
         break
       case 'run':
+        performer.stop()
         director.run()
         break
       case 'stop':
         director.stop()
+        if (performer.active >= 0) {
+          performer.stop()
+          refresh()
+        }
         break
       case 'emotes':
       case 'puppet':
@@ -654,7 +699,10 @@ async function start() {
       k === 'focus' ||
       k === 'key' ||
       k === 'angle' ||
-      k === 'elevation'
+      k === 'elevation' ||
+      k === 'volume' ||
+      k === 'bloom' ||
+      k === 'grade'
     )
       film[k] = v
     input.parentElement!.querySelector('output')!.textContent = format(k, v, input.dataset.unit || '')
@@ -739,12 +787,18 @@ async function start() {
       if (e.repeat) return
       guide = false
       if (binding === TALK) puppet.press()
-      else director.play(binding)
+      else {
+        performer.stop()
+        director.play(binding)
+      }
       return
     }
     if (e.shiftKey && /^Digit[1-6]$/.test(e.code)) {
       e.preventDefault()
-      if (!e.repeat) director.play(director.settings.slots[+e.code.slice(-1) - 1])
+      if (!e.repeat) {
+        performer.stop()
+        director.play(director.settings.slots[+e.code.slice(-1) - 1])
+      }
       return
     }
     keys.add(e.code)
@@ -951,7 +1005,9 @@ async function start() {
     )
     head.userData.blink(time)
     head.userData.speak({ ...voice, smile: body.smile, brow: body.brow })
-    actor.update({ ...nav.pose, time, tie, dress, gaze, tilt, hands: director.hands, body })
+    const free = !nav.moving && nav.pose.walk < 0.01 && nav.pose.sit < 0.01 && !trick
+    const mocap = performer.update(dt, free, director.settings.speed)
+    actor.update({ ...nav.pose, mocap, time, tie, dress, gaze, tilt, hands: director.hands, body })
     lights(time, root.position, nav.pose.sit)
     rig.update(dt, nav.pose.sit, keys, panel, capture.active)
   }
@@ -973,6 +1029,7 @@ async function start() {
     requestAnimationFrame(frame)
   }
   await loaded
+  await post.prepare()
   advance(0.016)
   updateUI()
   post.render(time, rig.focus)

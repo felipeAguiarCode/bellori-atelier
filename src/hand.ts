@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { skinMaterial } from './pbr'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 const { lerp, smoothstep, clamp } = T.MathUtils
 const { sin, cos, sqrt, min, max, abs, PI } = Math
@@ -53,7 +54,9 @@ function grid(nx: number, ny: number, map: (u: number, v: number) => number[]) {
 export function makeHand(parent: T.Group, skin: Mat, nails: Mat, s: number) {
   const tissue = skin.clone()
   tissue.vertexColors = true
-  tissue.roughness = 0.57
+  tissue.roughness = 0.52
+  // Fingers are thin enough to glow at the edges against the window.
+  skinMaterial(tissue, '.16')
   // Fine pore and freckle variation. No painted light or fixed shadows.
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 256

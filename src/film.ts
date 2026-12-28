@@ -1,5 +1,7 @@
 import * as T from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { createAtmosphere, type Air } from './atmosphere'
+import { correctParallax, PROBE } from './pbr'
 import streetUrl from '../assets/street.jpg'
 import portraitUrl from '../assets/salon.jpg'
 
@@ -12,6 +14,9 @@ export const film = {
   elevation: 27,
   focus: 0,
   particles: true,
+  volume: 1,
+  bloom: 1,
+  grade: 1,
   quality: 1,
 }
 const V = T.Vector3
@@ -72,12 +77,13 @@ function photograph(scene: T.Scene) {
 
 // Lighting and lens share the position of the subject and the direction
 // to the brightest practical source, independently for each scene.
-const setups = new WeakMap<T.Scene, { subject: T.Vector3; accent: T.Vector3; radiance: T.Color }>()
+const setups = new WeakMap<T.Scene, { subject: T.Vector3; accent: T.Vector3; radiance: T.Color; air: Air }>()
 export function lighting(scene: T.Scene, renderer: T.WebGLRenderer) {
+  correctParallax()
   const pm = new T.PMREMGenerator(renderer),
     room = new RoomEnvironment()
-  // Tall softboxes and the warm face of the window reflected in glass,
-  // polished wood, buttons and leather. Bake the probe only once.
+  // A neutral studio lights the first bounce of the real probe, which is
+  // captured from the finished salon in bakeProbe().
   for (const [x, y, z, w, h] of [
     [-2, 1.1, -0.45, 0.76, 1.63],
     [1.62, 1.14, 0.46, 0.18, 1.1],
@@ -89,12 +95,10 @@ export function lighting(scene: T.Scene, renderer: T.WebGLRenderer) {
     panel.lookAt(0, 0, 0)
     room.add(panel)
   }
-  scene.environment = pm.fromScene(room, 0.025).texture
-  scene.environmentIntensity = 0.28
-  pm.dispose()
+  const studioProbe = pm.fromScene(room, 0.025).texture
+  scene.environment = studioProbe
   room.dispose()
   scene.background = new T.Color('#947762')
-  scene.fog = new T.FogExp2('#a36636', 0.012)
   const streetMat = new T.MeshBasicMaterial({ map: texture(streetUrl), fog: false })
   const street = new T.Mesh(new T.PlaneGeometry(32, 16), streetMat)
   street.position.set(-13, 5.6, 0)
@@ -146,35 +150,20 @@ export function lighting(scene: T.Scene, renderer: T.WebGLRenderer) {
   shutter(2.52, 0, 0.026, 9)
   for (const z of [-2.106, 0, 2.106]) shutter(1.75, z, 3, 0.208)
   for (const z of [-6.2, 6.2]) shutter(1.7, z, 4, 6.5)
-  function point(x: number, y: number, z: number, power: number, range: number, size: number) {
+  function point(x: number, y: number, z: number, power: number, range: number) {
     const light = new T.PointLight(0xffbd74, power, range, 1.78)
     light.position.set(x, y, z)
     scene.add(light)
-    if (size) {
-      const sp = new T.Sprite(
-        new T.SpriteMaterial({
-          map: glow,
-          color: 0xffaa51,
-          blending: T.AdditiveBlending,
-          opacity: 0.18,
-          depthWrite: false,
-          transparent: true,
-        }),
-      )
-      sp.scale.set(size, size, 1)
-      sp.position.copy(light.position)
-      scene.add(sp)
-    }
     return light
   }
   // Shelf lamps sit in front of the hanging cloth. Their short throw leaves
   // the back wall in shade and picks up the upper curves of each shoulder.
-  for (const x of [-2.73, 2.73]) point(x, 2.24, -3.16, 0.73, 1.75, 0)
-  point(3.94, 0.99, 0.82, 0.66, 1.31, 0)
-  const lamp = point(4.34, 1.56, 0.94, 2.5, 3.6, 1.4)
-  point(-3.2, 1.22, -0.11, 1.26, 2.8, 1.03)
-  point(0, 2.69, -0.18, 1.42, 4.4, 1.35)
-  for (const x of [-1, 0, 1]) point(x, 2.11, -3.17, 1.11, 1.63, 0.0)
+  for (const x of [-2.73, 2.73]) point(x, 2.24, -3.16, 0.73, 1.75)
+  point(3.94, 0.99, 0.82, 0.66, 1.31)
+  const lamp = point(4.34, 1.56, 0.94, 2.5, 3.6)
+  const desk = point(-3.2, 1.22, -0.11, 1.26, 2.8)
+  const pendant = point(0, 2.69, -0.18, 1.42, 4.4)
+  for (const x of [-1, 0, 1]) point(x, 2.11, -3.17, 1.11, 1.63)
   // A movable portrait light follows the subject, independent of the lens angle.
   const key = new T.PointLight(0xffe2bf, 3.4, 4, 2)
   scene.add(key)
@@ -199,7 +188,46 @@ export function lighting(scene: T.Scene, renderer: T.WebGLRenderer) {
     }),
   )
   scene.add(dust)
-  const setup = { subject: new V(), accent: new V(), radiance: new T.Color() }
+  // Practical lamps also light the air around them. The shades and spots
+  // shape the glow, aligned with the bulbs rather than the fill lights.
+  const glowing: [number, number, number, number, number, number, T.PointLight | null][] = [
+    [4.47, 1.6, 0.95, 1.9, 1, 1.15, lamp],
+    [-3.31, 1.25, -0.1, 1.5, 1, 1.1, desk],
+    [0, 2.78, 0, 2.3, 0, 0.55, pendant],
+  ]
+  for (const x of [-1, 0, 1]) glowing.push([x, 2.23, -3.545, 1.9, 2, 1.5, null])
+  for (const x of [-4.194, -2.412, 2.412]) glowing.push([x, 3.56, 3.18, 2.4, 2, 1.1, null])
+  const air: Air = {
+    sun,
+    lamps: glowing.map(([x, y, z, reach]) => new T.Vector4(x, y, z, reach)),
+    power: glowing.map(() => new T.Vector4()),
+  }
+  const setup = { subject: new V(), accent: new V(), radiance: new T.Color(), air }
+  // Each time of day is captured once. Metal, varnish and leather then
+  // reflect this window and these lamps instead of a generic studio.
+  const probes: T.Texture[] = []
+  function bakeProbe() {
+    const hidden: T.Object3D[] = [],
+      boosted = new Map<T.MeshBasicMaterial, T.Color>()
+    scene.traverse((o) => {
+      if (o.visible && (o === dust || o === shadow || o.userData.performer)) {
+        o.visible = false
+        hidden.push(o)
+      }
+      const m = (o as T.Mesh).material as T.MeshBasicMaterial | undefined
+      if (m?.userData?.radiance && !boosted.has(m)) {
+        boosted.set(m, m.color.clone())
+        m.color.multiplyScalar(m.userData.radiance)
+      }
+    })
+    const power = key.intensity
+    key.intensity = 0
+    const probe = pm.fromScene(scene, 0, 0.1, 30, { position: PROBE }).texture
+    key.intensity = power
+    hidden.forEach((o) => (o.visible = true))
+    boosted.forEach((color, m) => m.color.copy(color))
+    return probe
+  }
   setups.set(scene, setup)
   const dayLights = [
     new T.Color(3.0, 2.74, 2.44),
@@ -220,9 +248,8 @@ export function lighting(scene: T.Scene, renderer: T.WebGLRenderer) {
     streetMat.color.copy(dayLights[film.mood])
     sun.intensity = evening ? 0.26 : studio ? 1.15 : 10.1
     sun.color.set(evening ? 0xa5c4ff : studio ? 0xe3efff : 0xffc282)
-    hemi.intensity = evening ? 0.149 : studio ? 0.85 : 0.228
+    hemi.intensity = evening ? 0.1 : studio ? 0.6 : 0.15
     hemi.color.set(evening ? 0x969abe : studio ? 0xfff4e7 : 0xffe9cf)
-    scene.environmentIntensity = evening ? 0.087 : studio ? 0.335 : 0.101
     lamp.intensity = evening ? 2.42 : 1.92
     const a = (film.angle * Math.PI) / 180,
       b = (film.elevation * Math.PI) / 180
@@ -235,6 +262,19 @@ export function lighting(scene: T.Scene, renderer: T.WebGLRenderer) {
       .add(pos)
     key.intensity = film.key * (studio ? 1.0 : evening ? 1.12 : 0.95)
     key.color.set(studio ? 0xfff6ef : 0xffdeb7)
+    glowing.forEach(([, , , , shape, gain, light], i) => {
+      const level = gain * (light ? light.intensity : 1) * (evening ? 1.25 : studio ? 0.55 : 1)
+      air.power[i].set(level, level * 0.56, level * 0.24, shape)
+    })
+    if (scene.environment !== probes[film.mood]) {
+      if (!probes[film.mood]) {
+        scene.environment = studioProbe
+        scene.environmentIntensity = 0.12
+        probes[film.mood] = bakeProbe()
+      }
+      scene.environment = probes[film.mood]
+    }
+    scene.environmentIntensity = evening ? 0.62 : studio ? 0.6 : 0.5
     dust.visible = film.particles
     dust.position.set(
       0.09 * Math.sin(time * 0.3),
@@ -246,7 +286,19 @@ export function lighting(scene: T.Scene, renderer: T.WebGLRenderer) {
   }
 }
 
-// The final fullscreen pass combines focus, halation, film response and fine grain.
+const toes: [number, number, number][] = [
+  [0.05, 0.036, 0.052],
+  [0.026, 0.042, 0.056],
+  [0.04, 0.038, 0.046],
+]
+const shoulders: [number, number, number][] = [
+  [1.03, 0.98, 0.86],
+  [1.02, 0.98, 0.88],
+  [1.0, 0.985, 0.92],
+]
+
+// The final fullscreen pass combines air, occlusion, focus, bloom, film
+// response, colour grading and fine grain.
 export function createFilm(renderer: T.WebGLRenderer, scene: T.Scene, cam: T.PerspectiveCamera) {
   const rt = new T.WebGLRenderTarget(2, 2, {
     type: renderer.extensions.has('EXT_color_buffer_float') ? T.HalfFloatType : T.UnsignedByteType,
@@ -255,7 +307,16 @@ export function createFilm(renderer: T.WebGLRenderer, scene: T.Scene, cam: T.Per
   })
   const post = new T.Scene(),
     lens = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
+  const atmosphere = createAtmosphere(renderer, rt, cam)
   const uniforms = {
+    air: { value: atmosphere.air },
+    shade: { value: atmosphere.shade },
+    bloom: { value: atmosphere.bloom },
+    halfPx: { value: new T.Vector2() },
+    glow: { value: 1 },
+    grade: { value: 1 },
+    shadowTint: { value: new T.Color() },
+    highlightTint: { value: new T.Color() },
     center: { value: new V() },
     projected: { value: new V() },
     glint: { value: new T.Color() },
@@ -283,7 +344,10 @@ export function createFilm(renderer: T.WebGLRenderer, scene: T.Scene, cam: T.Per
         vertexShader: 'varying vec2 uv0; void main(){uv0=uv;gl_Position=vec4(position.xy,0.,1.);}',
         fragmentShader: `
       varying vec2 uv0;
-      uniform sampler2D photo,depth;
+      uniform sampler2D photo,depth,air,shade,bloom;
+      uniform vec2 halfPx;
+      uniform float glow,grade;
+      uniform vec3 shadowTint,highlightTint;
       uniform vec2 px,planes;
       uniform float focus,aperture,gain,time;
       uniform mat4 cameraRay;
@@ -323,33 +387,24 @@ export function createFilm(renderer: T.WebGLRenderer, scene: T.Scene, cam: T.Per
         float nearAO=contactPair(vec2(offset.x,0.),z,size)+contactPair(vec2(0.,offset.y),z,size);
         offset*=1.46;
         float midAO=contactPair(offset,z,size*2.1)+contactPair(offset*vec2(-1.,1.),z,size*2.1);
-        return max(.42,1.-.19*nearAO-.15*midAO);
+        return max(.6,1.-.13*nearAO-.09*midAO);
       }
 
-      // Integrate suspended dust back to the window, stopping at the first
-      // visible surface. A single-pass calculation lets the camera cross the rays.
-      vec3 shafts(float z,float randomValue) {
-        vec3 ray=(cameraRay*vec4(2.*uv0-1.,1.,1.)).xyz;
-        float travel=min(z,11.);
-        float endAtPane=ray.x<-.0001 ? (-5.-eye.x)/ray.x : 100.;
-        travel=min(travel,max(.0,endAtPane));
-        float total=0.;
-        for(int j=0;j<7;j++){
-          vec3 p=eye+ray*travel*((float(j)+.437+.126*randomValue)/7.);
-          float x=p.x+5.;
-          vec2 hit=p.yz+vec2(.18889,-.33556)*x;
-          float windowMask=smoothstep(.39,.59,hit.x)*(1.-smoothstep(2.9,3.16,hit.x));
-          windowMask*=1.-smoothstep(2.42,3.,abs(hit.y));
-          float paneEdge=abs(mod(hit.y+1.053,2.106)-1.053);
-          float beam=smoothstep(.0,.44,paneEdge);
-          beam*=smoothstep(.0,.24,abs(hit.x-2.52));
-          total+=beam*windowMask*step(0.,x)*exp(-x*.42);
+      // Join the half-resolution passes to the closest matching surface, so
+      // neither light nor shade leaks around the silhouette.
+      vec3 joined(sampler2D source,float z){
+        vec2 p=uv0/halfPx-.5,f=fract(p);
+        vec2 base=(floor(p)+.5)*halfPx;
+        vec3 total=vec3(0.);float weight=0.;
+        for(int i=0;i<4;i++){
+          vec2 o=vec2(float(i&1),float(i>>1));
+          vec4 s=textureLod(source,base+o*halfPx,0.);
+          vec2 k=mix(1.-f,f,o);
+          float w=(k.x*k.y+.002)*(exp(-abs(s.a-z)*26./z)+1e-4);
+          total+=s.rgb*w;weight+=w;
         }
-        float glancing=pow(max(0.,dot(normalize(ray),normalize(vec3(-1.,.19,-.336)))),6.);
-        return vec3(1.,.546,.265)*total*travel*(.00087+.01125*glancing);
+        return total/weight;
       }
-
-
       vec3 hairLight(float z) {
         vec3 ray=(cameraRay*vec4(2.*uv0-1.,1.,1.)).xyz;
         vec3 delta=eye+z*ray-center;
@@ -368,13 +423,34 @@ export function createFilm(renderer: T.WebGLRenderer, scene: T.Scene, cam: T.Per
         vec3 y=max(vec3(0.),x-.0018);
         return clamp((y*(2.09*y+.095))/(y*(1.96*y+.71)+.26),0.,1.);
       }
+      // Print emulation measured on golden-hour street stills: restrained
+      // colour, a raised plum or teal toe and a cream shoulder below white.
+      vec3 cinema(vec3 c){
+        float l=dot(c,vec3(.2126,.7152,.0722));
+        float peak=max(c.r,max(c.g,c.b)),low=min(c.r,min(c.g,c.b));
+        float saturation=(peak-low)/(peak+.02);
+        c=mix(vec3(l),c,mix(.8,.62,saturation));
+        c=mix(c,c*c*(3.-2.*c),.16);
+        c*=mix(vec3(1.),highlightTint,smoothstep(.22,.85,l));
+        float toe=(1.-l)*(1.-l);
+        c=c*(1.-shadowTint*toe)+shadowTint*toe;
+        return min(c,c*.35+.65*(1.-exp(-c*2.6))/.9257);
+      }
       void main(){
         float z=texture2D(depth,uv0).r;
         float distanceToLens=planes.x*planes.y/(planes.y-z*(planes.y-planes.x));
         float coc=clamp(abs(1.-focus/distanceToLens)-.064,0.,1.)*aperture;
         vec3 c=radianceAt(uv0);
         float rand=hash(gl_FragCoord.xy);
-        float contact = detail>.5 ? obscurance(distanceToLens) : 1.;
+        // Wide GTAO shapes the corners. The fine pair keeps seams and cuffs crisp.
+        vec3 contact=vec3(1.);
+        if(detail>.5){
+          float wide=joined(shade,distanceToLens).r;
+          wide=pow(wide,1.35)*obscurance(distanceToLens);
+          // Light bounced inside a cavity takes on the colour of the timber.
+          const vec3 albedo=vec3(.42,.27,.19);
+          contact=max(vec3(wide),((wide*(2.0404*albedo-.3324)+(-4.7951*albedo+.6417))*wide+(2.7552*albedo+.6903))*wide);
+        }
         if(coc>.38){
           vec2 dir=vec2(cos(6.283*rand),sin(6.283*rand));
           for(int i=0;i<16;i++){
@@ -384,21 +460,20 @@ export function createFilm(renderer: T.WebGLRenderer, scene: T.Scene, cam: T.Per
           }
           c/=17.;
         }
-        c*=mix(1.,contact,1.-.55*smoothstep(.6,3.,coc));
-        if(shaftStrength>.5) c+=shafts(distanceToLens,rand);
+        // Occlusion belongs to ambient light. Leave sunlit surfaces and lamps open.
+        float direct=smoothstep(.25,1.6,dot(c,vec3(.2126,.7152,.0722)));
+        c*=mix(vec3(1.),contact,(1.-.7*direct)*(1.-.45*smoothstep(.6,3.,coc)));
+        if(shaftStrength>.5) c+=joined(air,distanceToLens);
         if(detail>.5) c+=hairLight(distanceToLens);
-        vec3 halo=vec3(0.);
-        for(int i=0;i<8;i++){
-          float t=float(i)*2.39996;
-          halo+=min(vec3(3.),max(vec3(0.),radianceAt(uv0+px*vec2(sin(t),cos(t))*(float(i)+2.)*1.65)-1.));
-        }
-        c+=halo*vec3(.010,.007,.004);
+        // An energy-preserving veil from six scales, narrow at the filament
+        // and wide enough to wrap the figure in the light of the window.
+        if(glow>0.) c=mix(c,texture2D(bloom,uv0).rgb*vec3(1.08,1.,.88),min(.6,.13*glow));
         float vig=dot(uv0-.5,uv0-.5);
         c=filmic(c*gain*(1.07-1.1*vig));
-        c=mix(vec3(dot(c,vec3(.24,.68,.08))),c,.93);
         c+=vec3(.00084,.00066,.00045);
         gl_FragColor=vec4(c,1.);
         #include <colorspace_fragment>
+        gl_FragColor.rgb=mix(gl_FragColor.rgb,cinema(gl_FragColor.rgb),grade);
         gl_FragColor.rgb+=(hash(gl_FragCoord.xy+mod(time,85.))-.5)*.011;
       }`,
       }),
@@ -413,11 +488,20 @@ export function createFilm(renderer: T.WebGLRenderer, scene: T.Scene, cam: T.Per
     rt.samples = film.quality < 1 ? 0 : film.quality > 1 ? 4 : 2
     rt.setSize(w, h)
     uniforms.px.value.set(1 / w, 1 / h)
+    atmosphere.resize(w, h)
+    uniforms.halfPx.value.set(1 / Math.ceil(w / 2), 1 / Math.ceil(h / 2))
     cam.aspect = w / h
   }
   resize()
   return {
     resize,
+    /** Compiles every material in parallel, for the format of the scene target. */
+    async prepare() {
+      renderer.setRenderTarget(rt)
+      const ready = renderer.compileAsync(scene, cam)
+      renderer.setRenderTarget(null)
+      await ready
+    },
     render(time: number, focus: number) {
       // This matrix reconstructs the camera ray in world space even with
       // an asymmetric frustum, e.g. open wardrobe or recording controls.
@@ -428,7 +512,10 @@ export function createFilm(renderer: T.WebGLRenderer, scene: T.Scene, cam: T.Per
         uniforms.projected.value.copy(setup.accent).transformDirection(cam.matrixWorldInverse)
       }
       uniforms.cameraRay.value.extractRotation(cam.matrixWorld).multiply(cam.projectionMatrixInverse)
-      uniforms.shaftStrength.value = film.particles && film.mood === 0 ? 1 : 0
+      uniforms.glow.value = film.bloom
+      uniforms.grade.value = film.grade
+      uniforms.shadowTint.value.setRGB(...toes[film.mood])
+      uniforms.highlightTint.value.setRGB(...shoulders[film.mood])
       uniforms.detail.value = film.quality < 1 ? 0 : 1
       uniforms.viewHeight.value = 2 / cam.projectionMatrix.elements[5]
       uniforms.focus.value = film.focus || focus
@@ -437,6 +524,17 @@ export function createFilm(renderer: T.WebGLRenderer, scene: T.Scene, cam: T.Per
       uniforms.time.value = Math.floor(time * 20)
       renderer.setRenderTarget(rt)
       renderer.render(scene, cam)
+      const lit =
+        setup &&
+        atmosphere.render(
+          uniforms.cameraRay.value,
+          setup.air,
+          time,
+          film.particles ? film.volume : 0,
+          film.quality,
+          film.bloom > 0,
+        )
+      uniforms.shaftStrength.value = lit ? 1 : 0
       renderer.setRenderTarget(null)
       renderer.render(post, lens)
     },

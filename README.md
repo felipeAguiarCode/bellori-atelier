@@ -50,6 +50,12 @@ A caminhada combina aceleração, frenagem, transferência de peso, rotação do
 
 Para ver a pinça dos dedos, use **4** e depois **G**. O polegar e o indicador guiam as pontas da gravata. Experimente também **X → Estilo → Ajeitar lapelas** e **X → Apresentar → Medir largura**.
 
+## Usar captura de movimento
+
+Em **X → Captura de movimento**, escolha **Conversar**, **Responder** ou **Contar uma história**. São atuações de pessoas reais, transferidas para o esqueleto do personagem. Elas funcionam em pé, repetem com uma emenda suave e podem ser combinadas com a fala. Caminhar, sentar ou mexer na gravata pausa a captura. Um gesto ou **Z** a encerra.
+
+**Importar arquivo BVH** aceita gravações com nomes de articulações no padrão CMU ou Mixamo. O arquivo fica só na memória e precisa ser importado de novo ao reabrir a página. Em gravações com deslocamento, o personagem atua no lugar e os pés podem deslizar. Rosto e dedos não vêm da captura.
+
 ## Gravar com várias câmeras
 
 1. Monte um plano aberto com **1**. Quando a câmera parar, pressione **Shift + Enter** para salvar. Com a lista vazia, esse plano será a câmera 1.
@@ -204,7 +210,7 @@ Na poltrona, **À vontade**, **Apresentador**, **Dedos em torre** e **Relaxado**
 
 As duas imagens da pasta conceitos são estudos de direção de arte gerados para o projeto. A bancada, o acabamento em nogueira e a vitrine vêm da primeira referência. A segunda orientou a composição dos três manequins no fundo. A terceira sugeriu o retrato emoldurado e o expositor de ternos. O couro capitonê, a mesa redonda, o tapete e o abajur se inspiram na quarta.
 
-A cena do navegador usa geometria 3D em tempo real, com um personagem original e texturas próprias. O resultado é mais estilizado do que os estudos fotográficos. A vista da rua é uma imagem em profundidade, sem tráfego navegável. As roupas são malhas e materiais com variações de corte. A troca acontece durante gestos animados. A gravata solta acompanha os pontos de contato dos dedos. As duas pontas se movimentam, cruzam e se recolhem enquanto uma malha específica forma o acabamento de cada nó. O cabelo, a movimentação da boca e o interior da boca são modelados em 3D. As fotos em cenas-3d mostram a renderização do jogo. Não há simulação completa de tecido, retirada física de cada peça do cabide ou captura de movimentos. As mãos e as peças podem se cruzar em determinados ângulos.
+A cena do navegador usa geometria 3D em tempo real, com um personagem original e texturas próprias. O resultado é mais estilizado do que os estudos fotográficos. A vista da rua é uma imagem em profundidade, sem tráfego navegável. As roupas são malhas e materiais com variações de corte. A troca acontece durante gestos animados. A gravata solta acompanha os pontos de contato dos dedos. As duas pontas se movimentam, cruzam e se recolhem enquanto uma malha específica forma o acabamento de cada nó. O cabelo, a movimentação da boca e o interior da boca são modelados em 3D. As fotos em cenas-3d mostram a renderização do jogo. Não há simulação completa de tecido, retirada física de cada peça do cabide. A captura de movimento cobre o corpo, sem rosto nem dedos. As mãos e as peças podem se cruzar em determinados ângulos.
 
 ## Alterar o projeto
 
@@ -239,7 +245,11 @@ O comando `npm test` também verifica a continuidade da atuação em pé e senta
 | src/sequence.ts | Montagem, atuação por plano, duração, transições e repetição por fala |
 | src/cameraControls.ts | Atalhos, edição e troca de câmeras |
 | src/memories.ts | Validação e armazenamento de posições, miniaturas, teclas e preferências |
-| src/film.ts | Luz, partículas, sombra, profundidade de campo e acabamento de cor |
+| src/film.ts | Luz, sonda de reflexos, partículas, sombra, profundidade de campo e gradação de cor |
+| src/atmosphere.ts | Luz volumétrica, oclusão de ambiente (GTAO) e bloom em seis escalas |
+| src/pbr.ts | Mapas de relevo e rugosidade, triplanar, dispersão na pele e paralaxe dos reflexos |
+| src/skeleton.ts | Pelve, coluna, clavículas, punhos e dedos dos pés |
+| src/mocap.ts e tools/bake-mocap.mjs | Leitura de BVH, adaptação ao personagem e conversão dos clipes incluídos |
 | src/capture.ts | Captação de vídeo, fotografia e efeitos sonoros locais |
 | src/ui.ts, src/page.html e src/style.css | Painéis, atalhos e apresentação |
 | build.mjs, test.mjs e test-motion.mjs | Geração do arquivo único, integração, marcha e articulação das mãos |
@@ -249,5 +259,6 @@ O comando `npm test` também verifica a continuidade da atuação em pé e senta
 
 - Three.js e módulos de exemplos, incluindo RoomEnvironment e BufferGeometryUtils. A distribuição inclui a licença MIT em licenses/Three.txt.
 - O arquivo assets/head.json adapta os vértices e as faces do [modelo facial canônico do MediaPipe](https://github.com/google-ai-edge/mediapipe/blob/master/mediapipe/modules/face_geometry/data/canonical_face_model.obj). O projeto converte os índices para JSON, usa coordenadas de textura do rosto fictício, altera as proporções e acrescenta cabelo, nuca e orelhas. Licença Apache 2.0 incluída em licenses/MediaPipe.txt. O reconhecimento de pontos foi usado só na preparação do modelo. O jogo não usa webcam nem reconhecimento facial em tempo de execução.
+- As capturas em assets/mocap.json vêm dos clipes 18_08, 19_08 e 26_05 da CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu), criada com apoio da NSF EIA-0196217. Condições de uso em licenses/CMU-mocap.txt.
 - Cormorant Garamond e Manrope via Fontsource. As licenças acompanham o projeto.
 - Os estudos de cenário, o retrato usado como textura facial e a rua foram gerados para esta produção. Não há modelos, personagens ou arquivos extraídos de jogos comerciais.

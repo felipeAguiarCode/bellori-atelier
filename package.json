@@ -5,7 +5,7 @@
   "scripts": {
     "build": "node build.mjs",
     "check": "tsc --noEmit",
-    "test": "npm run check && npm run build && node test.mjs && node test-timeline.mjs && node test-acting.mjs && node test-motion.mjs",
+    "test": "npm run check && npm run build && node test.mjs && node test-timeline.mjs && node test-acting.mjs && node test-motion.mjs && node test-mocap.mjs",
     "test:voice": "node test-voice.mjs",
     "test:sequence": "node test-sequence.mjs"
   },

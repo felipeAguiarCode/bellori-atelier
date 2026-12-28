@@ -1,6 +1,9 @@
 import type { Gait } from './gait'
 import { makeHand } from './hand'
 import * as T from 'three'
+import type { MocapPose } from './mocap'
+import { relief, skinMaterial } from './pbr'
+import { bindGarment, girdle, JOINTS, limitWrist, pivot, shoeWeights, torsoWeights } from './skeleton'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 export const wardrobe = {
@@ -47,6 +50,7 @@ export const wardrobe = {
 
 export type Wardrobe = { [K in keyof typeof wardrobe]: number }
 export type ActorPose = {
+  mocap?: MocapPose
   gait?: Gait
   body?: {
     bend: number
@@ -74,8 +78,9 @@ export type ActorPose = {
 
 type Row = number[]
 type Mat = T.MeshStandardMaterial
+const FIBRE = new T.Color('#ffffff')
 const V = T.Vector3
-const { PI, abs, sin, cos, pow, sqrt, min, max } = Math
+const { PI, abs, sin, cos, pow, sqrt, min, max, hypot } = Math
 const { lerp, clamp, smoothstep } = T.MathUtils
 const HIP = 0.94
 const DOWN = new V(0, -1, 0)
@@ -168,6 +173,20 @@ function material(color: string, roughness = 0.75, metalness = 0, map?: T.Textur
     metalness,
     map: map || null,
     side: T.DoubleSide,
+  })
+}
+
+// Fibres scatter light at grazing angles. Wool returns a broad matte sheen,
+// while silk keeps a tight coloured lobe.
+function textile(color: string, roughness: number, sheen: number, spread: number, map: T.Texture) {
+  return new T.MeshPhysicalMaterial({
+    color,
+    roughness,
+    map,
+    side: T.DoubleSide,
+    sheen,
+    sheenRoughness: spread,
+    sheenColor: new T.Color(color).lerp(new T.Color('#ffffff'), 0.35),
   })
 }
 
@@ -1057,16 +1076,21 @@ function limb(g: T.Group, mat: Mat, arm: boolean, side: number) {
     const rotLower = new T.Quaternion()
       .setFromUnitVectors(upper.clone().normalize(), lower.clone().normalize())
       .multiply(rotUpper)
+    // A raised arm carries the crown of the sleeve with it. Hold only the
+    // first centimetres upright, and draw them into the armhole.
+    const raised = arm ? smoothstep(DOWN.angleTo(upper), 0.55, 1.65) : 0
+    const crownEnd = lerp(0.12, 0.05, raised)
     for (let j = 0; j < sections.length; j++) {
       const [t, sx, sz] = sections[j]
+      const gather = arm ? 1 - 0.24 * raised * (1 - smoothstep(t, -0.06, 0.13)) : 1
       const mix = smoothstep(t, 0.5 - blend, 0.5 + blend)
       if (t <= 0.5) center.copy(a).addScaledVector(upper, t * 2)
       else center.copy(b).addScaledVector(lower, t * 2 - 1)
       const amount = pow(max(0, 1 - abs(t - 0.5) / blend), 2) * blend * 0.42
       center.addScaledVector(lower, amount).addScaledVector(upper, -amount)
       rot.slerpQuaternions(rotUpper, rotLower, mix)
-      if (arm && t < 0.12) {
-        const weight = smoothstep(t, -0.05, 0.12)
+      if (arm && t < crownEnd) {
+        const weight = lerp(smoothstep(t, -0.05, crownEnd), 1, raised * 0.62)
         rot.slerp(new T.Quaternion(), 1 - weight)
         axis.copy(a).addScaledVector(DOWN, t * 0.64)
         center.lerp(axis, 1 - weight)
@@ -1079,7 +1103,7 @@ function limb(g: T.Group, mat: Mat, arm: boolean, side: number) {
           !arm && t > 0.9
             ? 0.007 * sin(theta * 3 + 0.8) * sin((t - 0.9) * 30) + 0.012 * ca * smoothstep(t, 0.93, 1)
             : 0
-        local.set(s * (sx + folds) * (1 - pleat) * fit, hem, ca * (sz + folds + line) * fit)
+        local.set(s * (sx + folds) * (1 - pleat) * fit * gather, hem, ca * (sz + folds + line) * fit * gather)
         local.applyQuaternion(rot).add(center)
         if (arm && t < 0.1) local.x -= side * 0.005 * (1 - smoothstep(t, -0.084, 0.1))
         pos.setXYZ(j * (segments + 1) + i, local.x, local.y, local.z)
@@ -1501,24 +1525,36 @@ function limbs(
   s: number,
   mats: Record<string, Mat>,
   prop: ReturnType<typeof looseTie>,
+  collarbone: T.Group,
 ) {
   const { pants, jacket, skin, nails, leather, sole, thread, shirt, gold, pearl } = mats
   const leg = limb(parent, pants, false, s)
   const arm = limb(chest, jacket, true, s)
   const foot = oxford(parent, leather, sole, thread, s)
+  const toes = group(foot)
+  toes.position.z = JOINTS.ball
+  foot.updateWorldMatrix(true, true)
+  bindGarment(
+    foot.children.filter((o): o is T.Mesh => o instanceof T.Mesh),
+    [foot, toes],
+    shoeWeights,
+  )
   const hand = group(chest)
   hand.scale.set(0.98, 1, 0.985)
-  const flex = makeHand(hand, skin, nails, s)
+  const curlFingers = makeHand(hand, skin, nails, s)
   const wrist = cuff(chest, shirt, pearl, leather, gold, s)
   const sleeveButtons = group(chest)
   for (let i = 0; i < 4; i++)
     oval(sleeveButtons, thread, s * 0.034, 0.036 + i * 0.014, -0.032, 0.006, 0.006, 0.005)
   batch(sleeveButtons)
-  const shoulder = new V(s * 0.211, 1.431, -0.002)
+  const socket = new V(s * 0.211, 1.431, -0.002),
+    shoulder = socket.clone()
+  const settle = pivot(collarbone, s * 0.022, 1.452, 0.02)
   let resting = false
+  const lastHip = new V()
   let lastTime = -1
   const lastOrientation = new T.Quaternion()
-  function pose(p: ActorPose, hip: T.Vector3, bare: boolean, action: TieAction, knot: number) {
+  function pose(p: ActorPose, pelvis: T.Group, bare: boolean, action: TieAction, knot: number) {
     const { phase, walk, sit, tie, dress, time } = p
     const g = p.gait
     const lead = (g?.stride ?? cos(phase) * walk) * (1 - sit)
@@ -1542,15 +1578,37 @@ function limbs(
     foot.position.set(ankle.x, ankle.y - 0.096, ankle.z)
     const pitch = (sole?.pitch ?? 0) * (1 - fold)
     const yaw = lerp(sole?.yaw ?? s * 0.112, s * 0.112, fold)
+    // The heel peels away while the toes stay flat on the floor. The gait
+    // rolls about the tip, so bring that support back to the ball.
+    const flex = max(0, pitch)
+    const tip = 0.212 - JOINTS.ball
+    foot.position.y -= tip * sin(flex)
+    foot.position.x -= tip * (1 - cos(flex)) * sin(yaw)
+    foot.position.z -= tip * (1 - cos(flex)) * cos(yaw)
+    toes.rotation.x = -flex
     foot.rotation.set(pitch, yaw, 0, 'YXZ')
+    const recorded = p.mocap?.sides[s < 0 ? 0 : 1],
+      take = p.mocap?.weight ?? 0
+    if (recorded) {
+      foot.quaternion.slerp(recorded.foot, take)
+      const landing = recorded.ankle.clone().sub(new V(0, 0.096, 0).applyQuaternion(recorded.foot))
+      foot.position.lerp(landing, take)
+      const tilt = foot.rotation.x
+      toes.rotation.x = -max(0, tilt) * (1 - smoothstep(foot.position.y, 0.09, 0.2) * 0.7)
+      // Neither the heel nor the ball of the foot may sink into the floor.
+      const lowest = foot.position.y - (tilt > 0 ? JOINTS.ball : 0.077) * sin(abs(tilt))
+      foot.position.y -= min(0, lowest) * take
+    }
     ankle.set(0, 0.096, 0).applyQuaternion(foot.quaternion).add(foot.position)
     // The hip on the advancing side comes forward as the shoulder recedes.
-    const start = hip.clone().add(new V(s * 0.088, -s * 0.005 * weight, s * 0.012 * lead))
+    const start = new V(s * 0.088, 0, 0).applyQuaternion(pelvis.quaternion).add(pelvis.position)
     if (s < 0) foot.rotation.x += cross * 0.328 + 0.15 * lifted
+    const kneePole = new V(s * (0.08 + 0.11 * sit) + 0.39 * sin(yaw) * walk, 0.02, 1)
+    if (recorded) kneePole.lerp(recorded.knee, take)
     const knee = elbow(
       start,
       ankle,
-      new V(s * (0.08 + 0.11 * sit) + 0.39 * sin(yaw) * walk, 0.02, 1),
+      kneePole,
       0.426,
       0.422,
     )
@@ -1558,8 +1616,13 @@ function limbs(
       knee.lerp(s < 0 ? new V(0.077, 0.711, 0.366) : new V(0.078, 0.539, 0.396), cross)
       knee.y += 0.074 * lifted
     }
-    if (!resting || walk !== 0 || sit !== 0) leg.deform(start, knee, ankle)
-    resting = walk === 0 && sit === 0
+    // While standing, only a visible shift of weight needs new cloth.
+    const still = walk === 0 && sit === 0 && !recorded
+    if (!resting || !still || lastHip.distanceToSquared(start) > 4e-8) {
+      leg.deform(start, knee, ankle)
+      lastHip.copy(start)
+    }
+    resting = still
     const idle = (1 - sit) * (1 - walk)
     const sway = sin(time * 0.72 + s) * idle
     const target = new V(
@@ -1627,7 +1690,9 @@ function limbs(
         turn = pose.turn + 0.088 * swing + 0.046 * s * weight
       }
     }
-    const contact = flex(grip, point)
+    // Tendons are never perfectly still, even in a relaxed hand.
+    grip += 0.011 * sin(time * 0.83 + s * 1.3) * (1 - anchor)
+    const contact = curlFingers(clamp(grip, 0, 1), point)
     direction.normalize()
     const handX = new V(1, 0, 0)
     if (turn < 0) handX.lerp(new V(0.18, s, 0), clamp(-turn, 0, 1))
@@ -1648,10 +1713,30 @@ function limbs(
       if (lastOrientation.angleTo(hand.quaternion) > limit)
         hand.quaternion.copy(lastOrientation.rotateTowards(hand.quaternion, limit))
     }
+    if (recorded) {
+      target.lerp(recorded.hand, take)
+      // This jacket is fuller than a motion capture suit. Slide the wrist
+      // around the ribs instead of letting it pass through the cloth.
+      const depth = hypot(target.x / 0.262, (target.z - 0.01) / 0.205)
+      const body = 1 - smoothstep(target.y, 1.43, 1.53)
+      if (depth < 1 && body > 0) {
+        const out = 1 + (1 / max(0.35, depth) - 1) * take * body
+        target.x *= out
+        target.z = 0.01 + (target.z - 0.01) * out
+      }
+      hand.quaternion.slerp(recorded.handTurn, take)
+      direction.set(0, -1, 0).applyQuaternion(hand.quaternion)
+    }
     lastTime = time
     lastOrientation.copy(hand.quaternion)
     const delta = contact.clone().multiply(hand.scale).applyQuaternion(hand.quaternion)
     if (tie > 0) target.sub(delta).lerp(neutral, 1 - anchor)
+    // The collarbone and shoulder blade share every reach with the arm.
+    const { lift, swing: protract } = girdle(target, s)
+    const breath = 0.006 * sin(time * 1.77 - 0.4)
+    collarbone.rotation.set(0, -s * (protract - 0.03 * swing), s * (lift + breath), 'YZX')
+    settle()
+    shoulder.copy(socket).applyQuaternion(collarbone.quaternion).add(collarbone.position)
     const reach = target.distanceTo(shoulder)
     if (reach > 0.578) target.lerp(shoulder, 1 - 0.578 / reach)
     // As a palm crosses the sternum, the upper arm swings in front of the ribs.
@@ -1663,11 +1748,14 @@ function limbs(
       -1,
       lerp(-0.92 + 0.26 * anchor, 0.57 + 0.22 * smoothstep(target.y, 1.15, 1.24), liftArm),
     )
+    if (recorded) pole.normalize().lerp(recorded.elbow, take)
     const bend = elbow(shoulder, target, pole, 0.322, 0.269)
     arm.deform(shoulder, bend, target, bare ? 0.913 : 1)
     arm.tube.material = bare ? shirt : jacket
     wrist.position.copy(target)
     const forearm = target.clone().sub(bend).normalize()
+    // A pinch on the tie needs the exact contact. Elsewhere the wrist has limits.
+    if (tie === 0) limitWrist(hand.quaternion, direction, forearm)
     wrist.quaternion.setFromUnitVectors(direction, forearm).multiply(hand.quaternion)
     sleeveButtons.visible = !bare
     sleeveButtons.position.copy(target)
@@ -1690,33 +1778,41 @@ export function createActor(head: T.Group) {
     plaid = fabric('windowpane')
   const dots = fabric('dot'),
     regimental = fabric('regimental')
-  const jacket = material('#232e44', 0.76, 0, cloth)
-  const lapel = material('#232e44', 0.56, 0, cloth)
-  const pants = material('#232e44', 0.81, 0, cloth)
+  const jacket = textile('#232e44', 0.8, 0.24, 0.62, cloth)
+  const lapel = textile('#232e44', 0.6, 0.22, 0.5, cloth)
+  const pants = textile('#232e44', 0.83, 0.22, 0.65, cloth)
   const shirt = material('#fffdfb', 0.68, 0, cloth)
-  const silk = material('#752431', 0.54, 0.012, cloth)
+  const silk = textile('#752431', 0.42, 0.7, 0.32, cloth)
   const preview = silk.clone()
-  const pearl = material('#f9edda', 0.45, 0.08)
-  const thread = material('#191a20', 0.46, 0.14)
+  const pearl = material('#f9edda', 0.26)
+  const thread = material('#191a20', 0.46)
   const stitching = material('#191a20', 0.75, 0)
-  const gold = material('#d0a262', 0.28, 0.72)
-  const skin = material(BASE_SKIN, 0.59)
+  const gold = material('#d0a262', 0.24, 1)
+  const skin = material(BASE_SKIN, 0.54)
   const nails = material('#c1917b', 0.49)
-  const leather = material('#271d1b', 0.36, 0.03)
+  const leather = new T.MeshPhysicalMaterial({
+    color: '#271d1b',
+    roughness: 0.46,
+    side: T.DoubleSide,
+    // Wax and spit polish over the matte calfskin.
+    clearcoat: 0.6,
+    clearcoatRoughness: 0.2,
+  })
   const sole = material('#151318', 0.67)
-  const horn = material('#584234', 0.32, 0.16)
+  const horn = material('#584234', 0.3)
   const seam = material('#938d83')
   const undercoat = material('#202535', 0.72, 0, cloth)
   for (const textile of [jacket, pants, shirt, lapel, silk, undercoat]) textile.vertexColors = true
   const herringbone = fabric('herringbone')
   herringbone.repeat.set(4, 4)
-  herringbone.colorSpace = T.NoColorSpace
+  const twill = relief(herringbone, { depth: 1.5, smooth: 0.8, rough: 1, size: 512 })
   for (const textile of [jacket, pants, shirt, lapel, silk, undercoat]) {
-    textile.bumpMap = herringbone
-    textile.bumpScale = textile === shirt ? 0.000036 : 0.000144
+    textile.normalMap = twill.normalMap
+    textile.normalScale.setScalar(textile === shirt ? 0.12 : 0.4)
+    textile.roughnessMap = twill.surfaceMap
   }
   const neck = group(chest)
-  const neckSkin = skin.clone()
+  const neckSkin = skinMaterial(skin.clone())
   neckSkin.vertexColors = true
   const neckGeometry = rings(
     neck,
@@ -1836,13 +1932,28 @@ export function createActor(head: T.Group) {
       return { geometry, position, indices }
     })
     .filter((h) => h.indices.length)
+  // Joints from the pelvis up. The lumbar frame stays below the ribcage and
+  // the cloth of the waist bends between both.
+  const lumbar = group(spine)
+  lumbar.position.y = -HIP
+  const cage = group(chest),
+    collarbones = sides.map(() => group(chest))
+  root.updateMatrixWorld(true)
+  const garments: T.Mesh[] = []
+  for (const part of chest.children)
+    if (part !== neck)
+      part.traverse((o) => {
+        if (o instanceof T.Mesh) garments.push(o)
+      })
+  bindGarment(garments, [cage, lumbar, ...collarbones], torsoWeights)
   const tieOptions = wardrobe.knot.map((_, i) => neckwear(chest, silk, gold, i))
   const prop = looseTie(chest, preview)
   const mats = { pants, jacket, skin, nails, leather, sole, thread, shirt, gold, pearl }
-  const poseLimbs = sides.map((s) => limbs(root, chest, s, mats, prop))
+  const poseLimbs = sides.map((s, i) => limbs(root, chest, s, mats, prop, collarbones[i]))
   const choosePattern = (i: number) => (i === 1 ? weave : i === 3 ? plaid : cloth)
-  function setTie(mat: Mat, i: number) {
+  function setTie(mat: T.MeshPhysicalMaterial, i: number) {
     mat.color.set(wardrobe.tie[i].color)
+    mat.sheenColor.copy(mat.color).lerp(FIBRE, 0.2)
     mat.map = i === 1 ? regimental : i === 5 ? dots : cloth
     if (i === 1 || i === 5) {
       mat.color.set('#ffffff')
@@ -1865,6 +1976,14 @@ export function createActor(head: T.Group) {
       }
     }
   }
+  // Rest coordinates of the chest begin at the floor, one hip height below.
+  const thorax = new V(0, JOINTS.thorax, -0.012)
+  function bendChest() {
+    chest.position.copy(thorax).negate().multiply(chest.scale).applyQuaternion(chest.quaternion).add(thorax)
+    chest.position.y -= HIP
+  }
+  const half = new T.Quaternion()
+  const bendNeck = pivot(neck, 0, JOINTS.neck, 0)
   let activeTie = 0,
     activeKnot = 0
   let action: TieAction = 'retie'
@@ -1881,10 +2000,12 @@ export function createActor(head: T.Group) {
     stitching.color.copy(jacket.color).multiplyScalar(0.365)
     lapel.color.copy(jacket.color).multiplyScalar(1.13)
     lapel.map = jacket.map
-    lapel.roughness = w.jacket >= 4 ? 0.41 : 0.674
+    lapel.roughness = w.jacket >= 4 ? 0.38 : 0.68
+    for (const dyed of [jacket, lapel]) dyed.sheenColor.copy(dyed.color).lerp(FIBRE, 0.35)
     if (w.jacket === 4 || w.jacket === 5) lapel.color.set('#202127')
     pants.color.set(wardrobe.pants[w.pants].color)
     pants.map = choosePattern(w.pants)
+    pants.sheenColor.copy(pants.color).lerp(FIBRE, 0.35)
     shirt.color.set(wardrobe.shirt[w.shirt].color).multiplyScalar(0.93)
     seam.color.copy(shirt.color).multiplyScalar(0.51)
     setTie(silk, w.tie)
@@ -1925,7 +2046,6 @@ export function createActor(head: T.Group) {
       0.089 * stride + 0.017 * swing + 0.085 * steer + shift * 1.75,
       0.018 * swing - 0.046 * steer * pace + shift - 0.033 * sit,
     )
-    chest.scale.y = 1 + 0.0018 * breathing
     skull.rotation.set(
       down + 0.017 * sin(time * 1.11) - 0.13 * lean + 0.129 * sit + 0.035,
       0.058 * glance * (1 - 0.82 * walk) - 0.079 * stride + 0.139 * steer - 0.19 * sin(tie * PI),
@@ -1941,7 +2061,40 @@ export function createActor(head: T.Group) {
       skull.rotation.y += p.body.shake
       skull.rotation.z += p.body.slant
     }
-    for (const pose of poseLimbs) pose(p, hips.position, !coat.visible, action, activeKnot)
+    // Distribute the total rotation along the column. The pelvis advances and
+    // drops on the swinging side while the ribs turn against it.
+    const bend = spine.rotation
+    const active = 1 - sin(tie * PI) * 0.6
+    hips.rotation.set(
+      0.05 * lean + 0.012 * pace,
+      -0.075 * stride + 0.05 * steer,
+      -0.036 * swing + rest * active * (0.016 * sin(time * 0.43) + 0.55 * shift),
+    )
+    const x = bend.x - hips.rotation.x,
+      y = bend.y - hips.rotation.y,
+      z = bend.z - hips.rotation.z
+    spine.rotation.set(x * 0.52, y * 0.36, z * 0.5)
+    chest.rotation.set(x * 0.48, y * 0.64, z * 0.5)
+    chest.scale.set(1 + 0.0015 * breathing, 1 + 0.0018 * breathing, 1 + 0.0055 * breathing)
+    const m = p.mocap
+    if (m) {
+      hips.position.lerp(m.hip, m.weight)
+      hips.quaternion.slerp(m.pelvis, m.weight)
+      spine.quaternion.slerp(half.identity().slerp(m.chest, 0.5), m.weight)
+      chest.quaternion.slerp(half, m.weight)
+    }
+    bendChest()
+    // The cervical column carries a third of the look. The skull does the rest.
+    const look = skull.rotation
+    neck.rotation.set(look.x * 0.34, look.y * 0.38, look.z * 0.42)
+    skull.rotation.set(look.x * 0.66, look.y * 0.62, look.z * 0.58)
+    if (m) {
+      half.identity().slerp(m.head, 0.38)
+      neck.quaternion.slerp(half, m.weight)
+      skull.quaternion.slerp(half.identity().slerp(m.head, 0.62), m.weight * 0.92)
+    }
+    bendNeck()
+    for (const pose of poseLimbs) pose(p, hips, !coat.visible, action, activeKnot)
     prop.update(tie, action, activeKnot)
     const removing = action === 'remove',
       pickup = action === 'pickup'
